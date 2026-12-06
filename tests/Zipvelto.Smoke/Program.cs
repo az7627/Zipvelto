@@ -53,9 +53,9 @@ try
     Require(new FileInfo(seven).Length < data.Sum(name => new FileInfo(Path.Combine(input.FullName, name)).Length) / 10,
         "7z compresses repeated input");
 
-    const string password = "zipvelto 空 格";
     foreach (var format in ArchiveFormat.All.Where(format => format.SupportsEncryption))
     {
+        string password = format.Codec == "zip" ? "zipvelto with spaces" : "zipvelto 空 格";
         string encrypted = Path.Combine(root, "encrypted" + format.Extension);
         await engine.CreateAsync([input.FullName], encrypted,
             new CompressionOptions(format, Threads: 4, Password: password, EncryptNames: true));
@@ -76,6 +76,17 @@ try
             ExtractionMode.Smart, null, 4);
         VerifyDirectory(input, unpacked.Destination);
         Require(Path.GetFileName(unpacked.Destination) == input.Name, "Smart extraction unwraps the TAR stream");
+    }
+
+    foreach (var format in ArchiveFormat.All.Where(format => format.SingleFile))
+    {
+        var source = Path.Combine(input.FullName, data[0]);
+        var compressed = Path.Combine(root, data[0] + format.Extension);
+        await engine.CreateAsync([source], compressed, new CompressionOptions(format));
+        var unpacked = await engine.ExtractAsync(compressed, Path.Combine(root, "stream" + format.Extension),
+            ExtractionMode.Here, null, 4);
+        Require(File.ReadAllBytes(Path.Combine(unpacked.Destination, data[0])).SequenceEqual(File.ReadAllBytes(source)),
+            $"Single-file {format.Name} round trip");
     }
 
     var volumeInput = Path.Combine(root, "random.bin");

@@ -35,7 +35,14 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         string[] args = Environment.GetCommandLineArgs();
-        if (args.Length > 1 && File.Exists(args[1]))
+        if (args is [_, ExplorerCommand.Switch, var path])
+        {
+            if (File.Exists(path))
+                await ExtractToAsync(path, Path.GetDirectoryName(Path.GetFullPath(path))!, ExtractionMode.Smart, null);
+            else
+                StatusText.Text = "找不到要解压的压缩包";
+        }
+        else if (args.Length > 1 && File.Exists(args[1]))
             await OpenAsync(args[1]);
     }
 
@@ -111,18 +118,21 @@ public partial class MainWindow : Window
         var dialog = new ExtractWindow(Path.GetDirectoryName(path)!, selected.Length) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
-        await RunAsync(async (progress, token) =>
+        await ExtractToAsync(path, dialog.Destination, dialog.Mode, dialog.SelectedOnly ? selected : null);
+    }
+
+    private Task ExtractToAsync(string path, string destination, ExtractionMode mode, ArchiveEntry[]? selection) =>
+        RunAsync(async (progress, token) =>
         {
             var threads = Threads;
-            var selection = dialog.SelectedOnly ? selected : null;
             var (result, password) = await WithPasswordAsync(value => Engine.ExtractAsync(
-                path, dialog.Destination, dialog.Mode, value, threads, progress, token, selection),
-                archivePassword, token);
-            archivePassword = password;
+                path, destination, mode, value, threads, progress, token, selection),
+                path == archive ? archivePassword : null, token);
+            if (path == archive)
+                archivePassword = password;
             lastOutput = result.Destination;
             return result.ParallelWorkers > 1 ? $"解压完成 · {result.ParallelWorkers} 路并行" : "解压完成";
         });
-    }
 
     private async void OnTest(object sender, RoutedEventArgs e)
     {
@@ -247,6 +257,7 @@ public partial class MainWindow : Window
     {
         bool busy = operation is not null;
         Toolbar.IsEnabled = !busy;
+        ExplorerMenu.IsEnabled = !busy;
         ThreadBox.IsEnabled = !busy;
         EmptyView.IsEnabled = !busy;
         ArchiveView.IsEnabled = !busy;
@@ -304,6 +315,23 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
+    private void OnInstallExplorerCommand(object sender, RoutedEventArgs e) => ChangeExplorerCommand(install: true);
+    private void OnRemoveExplorerCommand(object sender, RoutedEventArgs e) => ChangeExplorerCommand(install: false);
+
+    private void ChangeExplorerCommand(bool install)
+    {
+        try
+        {
+            ExplorerCommand.SetEnabled(install);
+            StatusText.Text = install ? "已添加右键菜单，可在“显示更多选项”中使用智能解压。" : "已移除智能解压右键菜单。";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            System.Security.SecurityException or InvalidOperationException)
+        {
+            MessageBox.Show(this, exception.Message, "Zipvelto", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void OnDragOver(object sender, DragEventArgs e)
     {
         e.Effects = operation is null && e.Data.GetDataPresent(DataFormats.FileDrop)
@@ -315,15 +343,11 @@ public partial class MainWindow : Window
     {
         if (operation is not null || e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             return;
-        if (paths is [var path] && File.Exists(path) && IsArchivePath(path))
+        if (paths is [var path] && File.Exists(path) && ExplorerCommand.IsArchivePath(path))
             await OpenAsync(path);
         else
             await CreateAsync(paths);
     }
-
-    private static bool IsArchivePath(string path) => Path.GetExtension(path).ToLowerInvariant() is
-        ".7z" or ".zip" or ".rar" or ".tar" or ".gz" or ".tgz" or ".xz" or ".txz" or ".bz2" or
-        ".tbz" or ".tbz2" or ".zst" or ".cab" or ".iso" or ".wim" or ".001" or ".arj" or ".lzma" or ".cpio";
 
     private async void OnKeyDown(object sender, KeyEventArgs e)
     {

@@ -48,7 +48,7 @@
                         <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Margin="0,0,10,0">
-                        <TextBlock Text="密码（可选）" Style="{StaticResource FieldLabel}"/>
+                        <TextBlock x:Name="PasswordLabel" Text="密码（可选）" Style="{StaticResource FieldLabel}"/>
                         <PasswordBox x:Name="EncryptionBox" AutomationProperties.Name="压缩包密码"
                                      PasswordChanged="OnPasswordChanged"/>
                         <CheckBox x:Name="EncryptNamesBox" Content="加密文件名（7z）" Margin="0,8,0,0"/>

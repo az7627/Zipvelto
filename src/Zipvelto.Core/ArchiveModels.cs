@@ -48,4 +48,6 @@ public sealed record ArchiveContents(string Format, IReadOnlyList<ArchiveEntry> 
 public sealed record ArchiveProgress(string Message, int? Percent = null);
 public sealed record ExtractionResult(string Destination, int ParallelWorkers);
 
-public sealed class ArchivePasswordException() : IOException("压缩包需要密码，或输入的密码不正确。");
+public sealed class ArchivePasswordException() : IOException("压缩包需要密码，或输入的密码不正确。")
+{
+}

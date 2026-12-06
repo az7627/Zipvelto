@@ -124,6 +124,7 @@ public partial class SourceWindow : Window
         PresetBox.IsEnabled = Format.SupportsLevel;
         SolidBox.IsEnabled = Format.Codec == "7z";
         EncryptionBox.IsEnabled = Format.SupportsEncryption;
+        PasswordLabel.Text = Format.Codec == "zip" ? "密码（可选，仅 ASCII）" : "密码（可选）";
         EncryptNamesBox.IsEnabled = Format.Codec == "7z" && EncryptionBox.Password.Length > 0;
     }
 

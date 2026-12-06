@@ -23,9 +23,10 @@ public sealed class ArchiveService
         var arguments = new List<string> { "l" };
         arguments.AddRange(ListingSwitches);
         AddPassword(arguments, password);
-        arguments.AddRange(["--", Path.GetFullPath(archive)]);
+        archive = Path.GetFullPath(archive);
+        arguments.AddRange(["--", archive]);
         var listing = await engine.RunAsync(arguments, true, "", null, cancellation).ConfigureAwait(false);
-        return ParseListing(listing);
+        return ParseListing(listing, archive);
     }
 
     public Task TestAsync(
@@ -60,7 +61,7 @@ public sealed class ArchiveService
         string output = Path.Combine(workspace.Path, "output");
         Directory.CreateDirectory(output);
         int workers = await ExtractEntriesAsync(archive, contents.Format, entries, output, workspace.Path,
-            selection is not null, password, threads, progress, cancellation).ConfigureAwait(false);
+            entries.Count != contents.Entries.Count, password, threads, progress, cancellation).ConfigureAwait(false);
 
         var children = new DirectoryInfo(output).GetFileSystemInfos();
         if (selection is null && IsTarStream(archive, contents.Format, children))
@@ -185,6 +186,8 @@ public sealed class ArchiveService
         IProgress<ArchiveProgress>? progress, CancellationToken cancellation)
     {
         progress?.Report(new ArchiveProgress(label));
+        if (options.Format.Codec == "zip" && options.Password?.Any(character => character is < ' ' or > '~') == true)
+            throw new ArgumentException("ZIP 密码只能使用 ASCII 可打印字符，例如英文字母、数字、空格和符号。");
         var list = Path.Combine(workingDirectory, "sources.txt");
         await File.WriteAllLinesAsync(list, sources, cancellation).ConfigureAwait(false);
         var args = OperationArguments(command, options.Threads, options.Password, options.Format.SupportsLevel);
@@ -212,6 +215,8 @@ public sealed class ArchiveService
         CancellationToken cancellation)
     {
         int limit = Math.Clamp(threads == 0 ? Environment.ProcessorCount : threads, 1, 8);
+        if (threads == 0 && entries.Sum(entry => (double)entry.Size) < 8 * 1024 * 1024)
+            limit = 1;
         var batches = limit > 1 ? Partition(entries, format, limit) : [];
         if (batches.Length < 2)
         {
@@ -356,7 +361,7 @@ public sealed class ArchiveService
 
     private static bool IsTarStream(string archive, string format, FileSystemInfo[] children) =>
         format is "gzip" or "xz" or "bzip2" or "zstd" &&
-        children is [FileInfo file] && file.Extension.Equals(".tar", StringComparison.OrdinalIgnoreCase) &&
+        children is [FileInfo] &&
         new[] { ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".tbz", ".tbz2", ".tzst" }
             .Any(extension => ArchivePaths.WithoutFirstVolumeSuffix(archive).EndsWith(extension, StringComparison.OrdinalIgnoreCase));
 
@@ -442,11 +447,12 @@ public sealed class ArchiveService
         }
     }
 
-    private static ArchiveContents ParseListing(string listing)
+    private static ArchiveContents ParseListing(string listing, string archive)
     {
         var entries = new List<ArchiveEntry>();
         var properties = new Dictionary<string, string>(StringComparer.Ordinal);
         string? format = null;
+        string? streamName = null;
         bool inEntries = false;
         using var reader = new StringReader(listing);
         while (reader.ReadLine() is { } line)
@@ -456,12 +462,16 @@ public sealed class ArchiveService
                 if (line.StartsWith("Type = ", StringComparison.Ordinal))
                     format = line[7..].ToLowerInvariant();
                 if (line == "----------")
+                {
                     inEntries = true;
+                    if (format is "gzip" or "xz" or "bzip2" or "zstd" or "lzma" or "lzma86" or "z")
+                        streamName = StreamName(archive);
+                }
                 continue;
             }
             if (line.Length == 0)
             {
-                AppendEntry(properties, entries);
+                AppendEntry(properties, entries, streamName);
                 properties.Clear();
                 continue;
             }
@@ -469,16 +479,29 @@ public sealed class ArchiveService
             if (separator > 0)
                 properties.TryAdd(line[..separator], line[(separator + 3)..]);
         }
-        AppendEntry(properties, entries);
+        AppendEntry(properties, entries, streamName);
         if (format is null)
             throw new InvalidDataException("无法识别此压缩包。");
         return new ArchiveContents(format, entries);
     }
 
-    private static void AppendEntry(Dictionary<string, string> properties, List<ArchiveEntry> entries)
+    private static string StreamName(string archive)
+    {
+        var path = ArchivePaths.WithoutFirstVolumeSuffix(Path.GetFileName(archive));
+        var name = Path.GetFileNameWithoutExtension(path);
+        return Path.GetExtension(path).ToLowerInvariant() is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst"
+            ? name + ".tar" : name;
+    }
+
+    private static void AppendEntry(
+        Dictionary<string, string> properties, List<ArchiveEntry> entries, string? streamName)
     {
         if (!properties.TryGetValue("Path", out var path))
-            return;
+        {
+            if (streamName is null || !properties.ContainsKey("Size"))
+                return;
+            path = streamName;
+        }
         string attributes = properties.GetValueOrDefault("Attributes", "");
         string mode = properties.GetValueOrDefault("Mode", "");
         bool directory = properties.GetValueOrDefault("Folder") == "+" ||
