@@ -1,0 +1,82 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zipvelto-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Windows ${{ matrix.architecture }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [x64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and package
+        shell: pwsh
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          $version = ''
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cmatch '^v?(\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?)$') {
+            $version = $Matches[1]
+          }
+          ./scripts/Build-Package.ps1 -Architecture $env:ARCHITECTURE -Version $version -SmokeTest:($env:ARCHITECTURE -eq 'x64')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Zipvelto-win-${{ matrix.architecture }}
+          path: |
+            artifacts/Zipvelto-win-${{ matrix.architecture }}.zip
+            artifacts/Zipvelto-win-${{ matrix.architecture }}.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Zipvelto-win-*
+          path: assets
+          merge-multiple: true
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=false
+          if [[ "$TAG" =~ -(alpha|beta)\.[0-9]+$ ]]; then
+            prerelease=true
+          fi
+          if gh release view -- "$TAG" >/dev/null 2>&1; then
+            gh release upload --clobber -- "$TAG" assets/*
+            gh release edit --draft=false --prerelease="$prerelease" -- "$TAG"
+          else
+            gh release create --verify-tag --generate-notes --prerelease="$prerelease" \
+              --title "Zipvelto $TAG" -- "$TAG" assets/*
+          fi
