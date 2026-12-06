@@ -13,6 +13,7 @@ namespace Zipvelto;
 public partial class MainWindow : Window
 {
     private readonly string enginePath = Path.Combine(AppContext.BaseDirectory, "engine", "7z.exe");
+    private readonly string[] startupArguments;
     private ArchiveService? service;
     private ArchiveContents? contents;
     private string? archive;
@@ -24,8 +25,9 @@ public partial class MainWindow : Window
     private int Threads => ThreadBox.SelectedValue is int value ? value : 0;
     private ArchiveService Engine => service ??= new ArchiveService(enginePath);
 
-    public MainWindow()
+    public MainWindow(string[] startupArguments)
     {
+        this.startupArguments = startupArguments;
         InitializeComponent();
         ThreadBox.ItemsSource = UiOptions.Threads;
         ThreadBox.SelectedIndex = 0;
@@ -34,16 +36,55 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        string[] args = Environment.GetCommandLineArgs();
-        if (args is [_, ExplorerCommand.Switch, var path])
+        Loaded -= OnLoaded;
+        if (startupArguments is [var command, var path] &&
+            ExplorerCommand.Items.FirstOrDefault(item => item.Argument == command) is { } item)
+            await RunExplorerActionAsync(item, path);
+        else if (startupArguments is [var archivePath, ..] && File.Exists(archivePath))
+            await OpenAsync(Path.GetFullPath(archivePath));
+    }
+
+    private async Task RunExplorerActionAsync(ExplorerMenuItem item, string path)
+    {
+        if (!(item.ArchiveOnly ? File.Exists(path) : Path.Exists(path)))
         {
-            if (File.Exists(path))
-                await ExtractToAsync(path, Path.GetDirectoryName(Path.GetFullPath(path))!, ExtractionMode.Smart, null);
-            else
-                StatusText.Text = "找不到要解压的压缩包";
+            StatusText.Text = "找不到所选文件或文件夹";
+            return;
         }
-        else if (args.Length > 1 && File.Exists(args[1]))
-            await OpenAsync(args[1]);
+        path = Path.GetFullPath(path);
+        switch (item.Action)
+        {
+            case ExplorerAction.Open:
+                await OpenAsync(path);
+                break;
+            case ExplorerAction.ExtractDialog:
+                await ShowExtractDialogAsync(path, []);
+                break;
+            case ExplorerAction.Test:
+                await TestArchiveAsync(path);
+                break;
+            case ExplorerAction.Compress:
+                await CreateAsync([path]);
+                break;
+            case ExplorerAction.QuickZip:
+            case ExplorerAction.Quick7z:
+                var codec = item.Action == ExplorerAction.QuickZip ? "zip" : "7z";
+                var format = ArchiveFormat.All.First(candidate => candidate.Codec == codec);
+                int threads = Threads;
+                await RunCreateAsync((progress, token) => Engine.CreateNextToAsync(path, format, threads, progress, token));
+                break;
+            case ExplorerAction.SmartExtract:
+            case ExplorerAction.ExtractHere:
+            case ExplorerAction.ExtractFolder:
+                var mode = item.Action switch
+                {
+                    ExplorerAction.ExtractHere => ExtractionMode.Here,
+                    ExplorerAction.ExtractFolder => ExtractionMode.Folder,
+                    _ => ExtractionMode.Smart
+                };
+                await ExtractToAsync(path, Path.GetDirectoryName(path)!, mode, null);
+                break;
+        }
     }
 
     private async void OnOpen(object sender, RoutedEventArgs e) => await BrowseAsync();
@@ -96,17 +137,22 @@ public partial class MainWindow : Window
         var dialog = new SourceWindow(paths, Threads, creating: true) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
-        await RunAsync(async (progress, token) =>
+        await RunCreateAsync((progress, token) =>
+            Engine.CreateAsync(dialog.Sources, dialog.Destination!, dialog.Options!, progress, token),
+            dialog.Options!.Password);
+    }
+
+    private Task RunCreateAsync(
+        Func<IProgress<ArchiveProgress>, CancellationToken, Task<IReadOnlyList<string>>> create, string? password = null) =>
+        RunAsync(async (progress, token) =>
         {
-            var files = await Task.Run(() => Engine.CreateAsync(dialog.Sources,
-                dialog.Destination!, dialog.Options!, progress, token), token);
+            var files = await Task.Run(() => create(progress, token), token);
             lastOutput = Path.GetDirectoryName(files[0]);
-            await LoadAsync(files[0], dialog.Options!.Password, token);
+            await LoadAsync(files[0], password, token);
             return files.Count == 1
                 ? $"已创建 {Path.GetFileName(files[0])}"
                 : $"已创建 {files.Count} 个分卷，从 {Path.GetFileName(files[0])} 开始";
         });
-    }
 
     private async void OnExtract(object sender, RoutedEventArgs e) => await ExtractAsync();
 
@@ -115,6 +161,11 @@ public partial class MainWindow : Window
         if (archive is not { } path || operation is not null)
             return;
         var selected = EntryGrid.SelectedItems.OfType<ArchiveEntry>().ToArray();
+        await ShowExtractDialogAsync(path, selected);
+    }
+
+    private async Task ShowExtractDialogAsync(string path, ArchiveEntry[] selected)
+    {
         var dialog = new ExtractWindow(Path.GetDirectoryName(path)!, selected.Length) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
@@ -136,20 +187,23 @@ public partial class MainWindow : Window
 
     private async void OnTest(object sender, RoutedEventArgs e)
     {
-        if (archive is not { } path)
-            return;
-        await RunAsync(async (progress, token) =>
+        if (archive is { } path)
+            await TestArchiveAsync(path);
+    }
+
+    private Task TestArchiveAsync(string path) =>
+        RunAsync(async (progress, token) =>
         {
             var threads = Threads;
             var (_, password) = await WithPasswordAsync(async value =>
             {
                 await Engine.TestAsync(path, value, threads, progress, token);
                 return true;
-            }, archivePassword, token);
-            archivePassword = password;
+            }, path == archive ? archivePassword : null, token);
+            if (path == archive)
+                archivePassword = password;
             return "完整性校验通过";
         });
-    }
 
     private async void OnAdd(object sender, RoutedEventArgs e)
     {
@@ -257,7 +311,7 @@ public partial class MainWindow : Window
     {
         bool busy = operation is not null;
         Toolbar.IsEnabled = !busy;
-        ExplorerMenu.IsEnabled = !busy;
+        SettingsButton.IsEnabled = !busy;
         ThreadBox.IsEnabled = !busy;
         EmptyView.IsEnabled = !busy;
         ArchiveView.IsEnabled = !busy;
@@ -315,21 +369,11 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
-    private void OnInstallExplorerCommand(object sender, RoutedEventArgs e) => ChangeExplorerCommand(install: true);
-    private void OnRemoveExplorerCommand(object sender, RoutedEventArgs e) => ChangeExplorerCommand(install: false);
-
-    private void ChangeExplorerCommand(bool install)
+    private void OnSettings(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            ExplorerCommand.SetEnabled(install);
-            StatusText.Text = install ? "已添加右键菜单，可在“显示更多选项”中使用智能解压。" : "已移除智能解压右键菜单。";
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
-            System.Security.SecurityException or InvalidOperationException)
-        {
-            MessageBox.Show(this, exception.Message, "Zipvelto", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+        var dialog = new ExplorerSettingsWindow { Owner = this };
+        if (dialog.ShowDialog() == true)
+            StatusText.Text = "已更新资源管理器右键菜单";
     }
 
     private void OnDragOver(object sender, DragEventArgs e)

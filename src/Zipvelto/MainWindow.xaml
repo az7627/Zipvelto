@@ -29,12 +29,12 @@
                 </StackPanel>
             </StackPanel>
             <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Menu x:Name="ExplorerMenu" Margin="0,0,14,0" VerticalAlignment="Center">
-                    <MenuItem Header="资源管理器">
-                        <MenuItem Header="添加智能解压右键菜单" Click="OnInstallExplorerCommand"/>
-                        <MenuItem Header="移除智能解压右键菜单" Click="OnRemoveExplorerCommand"/>
-                    </MenuItem>
-                </Menu>
+                <Button x:Name="SettingsButton" Margin="0,0,14,0" VerticalAlignment="Center"
+                        Click="OnSettings" ToolTip="设置资源管理器右键菜单" AutomationProperties.Name="设置">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE713;" Style="{StaticResource ActionIcon}"/><TextBlock Text="设置"/>
+                    </StackPanel>
+                </Button>
                 <TextBlock Text="线程" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox x:Name="ThreadBox" Width="100" AutomationProperties.Name="线程"
                           DisplayMemberPath="Label" SelectedValuePath="Value" SelectedIndex="0"

@@ -14,3 +14,8 @@ runtimes and their redistributable components, under their respective licenses.
 
 - [.NET Runtime licensing and third-party notices](https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT)
 - [WPF licensing](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT)
+
+The Windows installer is built with Inno Setup 7.1.1, copyright © Jordan
+Russell and Martijn Laan.
+
+- [Inno Setup license](https://github.com/jrsoftware/issrc/blob/is-7_1_1/license.txt)

@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.1.0-alpha.2</Version>
+    <Version>0.2.0-alpha.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Zipvelto.ico</ApplicationIcon>
     <Description>Zipvelto · Fluent archive manager for Windows 11</Description>

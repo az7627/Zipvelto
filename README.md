@@ -2,7 +2,7 @@
 
 Zipvelto 是一款面向 Windows 11 的桌面压缩包管理器。界面采用 Fluent Design，跟随系统的深色、浅色和强调色设置。
 
-从 [GitHub Releases](https://github.com/az7627/Zipvelto/releases) 下载 x64 或 ARM64 便携包，完整解压后运行 `Zipvelto.exe`。发布包包含 .NET 运行时和 7-Zip 引擎。
+从 [GitHub Releases](https://github.com/az7627/Zipvelto/releases) 下载 x64 或 ARM64 的 `setup.exe` 安装程序。安装程序包含 .NET 运行时和 7-Zip 引擎，自动为当前 Windows 用户创建开始菜单快捷方式及资源管理器右键菜单。
 
 ## 功能
 
@@ -23,7 +23,13 @@ Zipvelto 是一款面向 Windows 11 的桌面压缩包管理器。界面采用 F
 同名目标会自动加上 `(2)` 等后缀。输出面板也可选择直接解压或始终新建同名文件夹。
 单文件 GZIP 按压缩包文件名去掉扩展名来命名解出的文件，从而在不同语言的 Windows 系统上得到一致的文件名。
 
-通过窗口顶部的“资源管理器”菜单，可为当前 Windows 用户添加或移除智能解压右键菜单。在资源管理器中右键单个压缩包，从“显示更多选项”选择“使用 Zipvelto 智能解压”，即可解压到压缩包所在位置。移动便携包后，重新添加菜单可更新程序路径。
+## 资源管理器右键菜单
+
+安装后，在 Windows 11 中右键一个压缩包，并在“显示更多选项”中展开“Zipvelto”。可打开、校验、智能解压、解压到当前位置、解压到同名文件夹，或选择解压位置。
+
+右键单个文件或文件夹时，可以从“Zipvelto 压缩”打开压缩设置，或在当前位置快速创建 ZIP、7z。快速压缩遇到同名目标时会加数字后缀。
+
+在 Zipvelto 窗口顶部打开“设置”，勾选要显示的命令并保存。全部取消勾选可以隐藏菜单。升级会保留勾选项，卸载会移除右键菜单。
 
 ## 构建和发布
 
@@ -31,12 +37,12 @@ Zipvelto 是一款面向 Windows 11 的桌面压缩包管理器。界面采用 F
 
 ```powershell
 ./scripts/Build-Package.ps1 -Architecture x64 -SmokeTest
-./artifacts/win-x64/Zipvelto.exe
+./artifacts/Zipvelto-win-x64-setup.exe
 ```
 
-打包脚本会下载固定版本的上游 7-Zip，并校验 SHA-256。下载包与对应的校验文件位于 `artifacts/`。第三方许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+打包脚本会下载固定版本的 7-Zip 和 Inno Setup 编译器，并校验 SHA-256。安装程序与对应的校验文件位于 `artifacts/`。第三方许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-向 GitHub 推送标签后，Actions 会构建 x64 和 ARM64 便携包，通过端到端归档测试后发布。以 `-alpha.<数字>` 或 `-beta.<数字>` 结尾的标签会标记为预发布，其他标签发布为正式版。
+向 GitHub 推送标签后，Actions 会分别在 x64 和 ARM64 的 Windows 运行器上构建并测试安装程序，通过归档、安装、菜单命令、升级和卸载测试后发布。以 `-alpha.<数字>` 或 `-beta.<数字>` 结尾的标签会标记为预发布，其他标签发布为正式版。
 
 ```powershell
 git tag -a v0.2.0-beta.1 -m "Zipvelto v0.2.0-beta.1"

@@ -101,6 +101,19 @@ public sealed class ArchiveService
         return new ExtractionResult(published, workers);
     }
 
+    public Task<IReadOnlyList<string>> CreateNextToAsync(
+        string source, ArchiveFormat format, int threads,
+        IProgress<ArchiveProgress>? progress = null, CancellationToken cancellation = default)
+    {
+        source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
+        var parent = Path.GetDirectoryName(source) ?? throw new IOException("无法在驱动器根目录旁创建压缩包。");
+        var name = Directory.Exists(source) ? Path.GetFileName(source) : Path.GetFileNameWithoutExtension(source);
+        if (string.IsNullOrWhiteSpace(name))
+            name = Path.GetFileName(source);
+        var destination = ArchivePaths.AvailableName(Path.Combine(parent, name + format.Extension), false);
+        return CreateAsync([source], destination, new CompressionOptions(format, Threads: threads), progress, cancellation);
+    }
+
     public async Task<IReadOnlyList<string>> CreateAsync(
         IReadOnlyCollection<string> sources, string destination, CompressionOptions options,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellation = default)
