@@ -63,8 +63,10 @@ var
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then begin
+    Log('Registering the current user''s Zipvelto Explorer commands.');
     if not Exec(ExpandConstant('{app}\Zipvelto.exe'), '--register-explorer', ExpandConstant('{app}'),
       SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
       RaiseException(FmtMessage(CustomMessage('ExplorerRegistrationFailed'), [IntToStr(ResultCode)]));
+    Log('Zipvelto Explorer commands were registered.');
   end;
 end;

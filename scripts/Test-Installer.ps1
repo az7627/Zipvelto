@@ -24,25 +24,43 @@ $installDirectory = Join-Path $workspace.FullName 'Installed Zipvelto'
 $executable = Join-Path $installDirectory 'Zipvelto.exe'
 $uninstaller = Join-Path $installDirectory 'unins000.exe'
 $installerOptions = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $installDirectory + '"'
-$previousSelection = Get-ItemPropertyValue -LiteralPath $preferences -Name ExplorerCommands -ErrorAction SilentlyContinue
+$previousSelection = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Zipvelto', 'ExplorerCommands', $null)
 
 function Assert-Test([bool] $Condition, [string] $Description) {
     if (-not $Condition) { throw $Description }
 }
 
+function Invoke-TestProcess([string] $Path, [string] $Arguments, [string] $Description) {
+    Write-Host $Description
+    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    try {
+        if (-not $process.WaitForExit(60000)) {
+            $process.Kill($true)
+            throw "$Description timed out."
+        }
+        if ($process.ExitCode -ne 0) {
+            throw "$Description failed ($($process.ExitCode))."
+        }
+    } finally {
+        $process.Dispose()
+    }
+}
+
 function Install-Zipvelto([string] $Step) {
     $log = Join-Path $workspace.FullName "$Step.log"
     $arguments = $installerOptions + ' /LOG="' + $log + '"'
-    $process = Start-Process -FilePath $installerPath -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
+    try {
+        Invoke-TestProcess $installerPath $arguments "Running setup ($Step)"
+    } catch {
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 60 }
-        throw "Installation failed ($($process.ExitCode))."
+        throw
     }
 }
 
 function Test-ExplorerAction([string] $VerbKey, [string] $Switch, [string] $Source, [string] $Expected) {
     $command = (Get-Item -LiteralPath "$VerbKey\command").GetValue('')
     Assert-Test ($command -eq ('"' + $executable + '" ' + $Switch + ' "%1"')) "Unexpected Explorer invocation: $command"
+    Write-Host "Running installed command $Switch"
     $process = Start-Process -FilePath $executable -ArgumentList ($Switch + ' "' + $Source + '"') -WindowStyle Hidden -PassThru
     try {
         for ($attempt = 0; $attempt -lt 80; $attempt++) {
@@ -53,11 +71,19 @@ function Test-ExplorerAction([string] $VerbKey, [string] $Switch, [string] $Sour
         Assert-Test (Test-Path -LiteralPath $Expected -PathType Leaf) "$Switch did not create $Expected."
     } finally {
         if (-not $process.HasExited) {
-            $process.Kill()
-            $process.WaitForExit()
+            $process.Kill($true)
+            if (-not $process.WaitForExit(5000)) { throw "$Switch did not stop." }
         }
         $process.Dispose()
     }
+}
+
+function Uninstall-Zipvelto {
+    Invoke-TestProcess $uninstaller '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' 'Running the uninstaller'
+    for ($attempt = 0; $attempt -lt 40 -and (Test-Path -LiteralPath $uninstallKey); $attempt++) {
+        Start-Sleep -Milliseconds 250
+    }
+    Assert-Test (-not (Test-Path -LiteralPath $uninstallKey)) 'The uninstaller did not complete.'
 }
 
 try {
@@ -108,29 +134,32 @@ try {
     Assert-Test ($compressionVerbs.Count -eq 1 -and $compressionVerbs[0].PSChildName -eq '07QuickZip') 'Upgrade did not preserve the selected compression command.'
 
     Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value 0
-    $configure = Start-Process -FilePath $executable -ArgumentList '--register-explorer' -WindowStyle Hidden -Wait -PassThru
-    Assert-Test ($configure.ExitCode -eq 0) 'Applying the empty menu selection failed.'
+    Invoke-TestProcess $executable '--register-explorer' 'Applying an empty menu selection'
     foreach ($key in $archiveRoot, $fileRoot, $folderRoot) {
         Assert-Test (-not (Test-Path -LiteralPath $key)) "An empty group still exists: $key"
     }
     Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value 132
-    $configure = Start-Process -FilePath $executable -ArgumentList '--register-explorer' -WindowStyle Hidden -Wait -PassThru
-    Assert-Test ($configure.ExitCode -eq 0) 'Restore menu selection failed.'
+    Invoke-TestProcess $executable '--register-explorer' 'Restoring the selected commands'
 
-    $remove = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait -PassThru
-    Assert-Test ($remove.ExitCode -eq 0) 'Uninstall failed.'
+    Uninstall-Zipvelto
     Assert-Test (-not (Test-Path -LiteralPath $executable)) 'The uninstaller left the application executable behind.'
     foreach ($key in $archiveRoot, $archiveCommands, $compressionCommands, $fileRoot, $folderRoot) {
         Assert-Test (-not (Test-Path -LiteralPath $key)) "The uninstaller left a menu registration: $key"
     }
     Write-Host 'PASS: installer, default Explorer commands, registered actions, upgrade, empty menu and uninstall.'
 } finally {
-    if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
-        Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -Wait
-    }
-    if ($null -eq $previousSelection) {
-        Remove-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -ErrorAction SilentlyContinue
-    } else {
-        Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value $previousSelection
+    try {
+        if ((Test-Path -LiteralPath $uninstallKey) -and (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+            Uninstall-Zipvelto
+        }
+    } finally {
+        if ($null -eq $previousSelection) {
+            $settings = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Zipvelto', $true)
+            if ($null -ne $settings) {
+                try { $settings.DeleteValue('ExplorerCommands', $false) } finally { $settings.Dispose() }
+            }
+        } else {
+            Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value $previousSelection
+        }
     }
 }

@@ -46,6 +46,7 @@ jobs:
           ./scripts/Build-Package.ps1 -Architecture $env:ARCHITECTURE -Version $version -SmokeTest
       - name: Test installation, Explorer commands, upgrade and removal
         shell: pwsh
+        timeout-minutes: 5
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: ./scripts/Test-Installer.ps1 -Installer "./artifacts/Zipvelto-win-$env:ARCHITECTURE-setup.exe"
