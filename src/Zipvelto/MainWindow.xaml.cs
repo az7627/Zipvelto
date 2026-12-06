@@ -13,7 +13,7 @@ namespace Zipvelto;
 public partial class MainWindow : Window
 {
     private readonly string enginePath = Path.Combine(AppContext.BaseDirectory, "engine", "7z.exe");
-    private readonly string[] startupArguments;
+    private readonly string? startupArchive;
     private ArchiveService? service;
     private ArchiveContents? contents;
     private string? archive;
@@ -25,9 +25,9 @@ public partial class MainWindow : Window
     private int Threads => ThreadBox.SelectedValue is int value ? value : 0;
     private ArchiveService Engine => service ??= new ArchiveService(enginePath);
 
-    public MainWindow(string[] startupArguments)
+    public MainWindow(string? startupArchive)
     {
-        this.startupArguments = startupArguments;
+        this.startupArchive = startupArchive;
         InitializeComponent();
         ThreadBox.ItemsSource = UiOptions.Threads;
         ThreadBox.SelectedIndex = 0;
@@ -37,54 +37,8 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
-        if (startupArguments is [var command, var path] &&
-            ExplorerCommand.Items.FirstOrDefault(item => item.Argument == command) is { } item)
-            await RunExplorerActionAsync(item, path);
-        else if (startupArguments is [var archivePath, ..] && File.Exists(archivePath))
-            await OpenAsync(Path.GetFullPath(archivePath));
-    }
-
-    private async Task RunExplorerActionAsync(ExplorerMenuItem item, string path)
-    {
-        if (!(item.ArchiveOnly ? File.Exists(path) : Path.Exists(path)))
-        {
-            StatusText.Text = "找不到所选文件或文件夹";
-            return;
-        }
-        path = Path.GetFullPath(path);
-        switch (item.Action)
-        {
-            case ExplorerAction.Open:
-                await OpenAsync(path);
-                break;
-            case ExplorerAction.ExtractDialog:
-                await ShowExtractDialogAsync(path, []);
-                break;
-            case ExplorerAction.Test:
-                await TestArchiveAsync(path);
-                break;
-            case ExplorerAction.Compress:
-                await CreateAsync([path]);
-                break;
-            case ExplorerAction.QuickZip:
-            case ExplorerAction.Quick7z:
-                var codec = item.Action == ExplorerAction.QuickZip ? "zip" : "7z";
-                var format = ArchiveFormat.All.First(candidate => candidate.Codec == codec);
-                int threads = Threads;
-                await RunCreateAsync((progress, token) => Engine.CreateNextToAsync(path, format, threads, progress, token));
-                break;
-            case ExplorerAction.SmartExtract:
-            case ExplorerAction.ExtractHere:
-            case ExplorerAction.ExtractFolder:
-                var mode = item.Action switch
-                {
-                    ExplorerAction.ExtractHere => ExtractionMode.Here,
-                    ExplorerAction.ExtractFolder => ExtractionMode.Folder,
-                    _ => ExtractionMode.Smart
-                };
-                await ExtractToAsync(path, Path.GetDirectoryName(path)!, mode, null);
-                break;
-        }
+        if (startupArchive is { } path && File.Exists(path))
+            await OpenAsync(Path.GetFullPath(path));
     }
 
     private async void OnOpen(object sender, RoutedEventArgs e) => await BrowseAsync();
@@ -110,7 +64,7 @@ public partial class MainWindow : Window
 
     private async Task LoadAsync(string path, string? password, CancellationToken token)
     {
-        var (result, usedPassword) = await WithPasswordAsync(
+        var (result, usedPassword) = await ArchiveDialogs.WithPasswordAsync(this,
             value => Engine.ReadAsync(path, value, token), password, token);
         token.ThrowIfCancellationRequested();
         archive = path;
@@ -166,17 +120,16 @@ public partial class MainWindow : Window
 
     private async Task ShowExtractDialogAsync(string path, ArchiveEntry[] selected)
     {
-        var dialog = new ExtractWindow(Path.GetDirectoryName(path)!, selected.Length) { Owner = this };
+        var dialog = new ExtractWindow(Path.GetDirectoryName(path)!, selected.Length, Threads) { Owner = this };
         if (dialog.ShowDialog() != true)
             return;
-        await ExtractToAsync(path, dialog.Destination, dialog.Mode, dialog.SelectedOnly ? selected : null);
+        await ExtractToAsync(path, dialog.Destination, dialog.Mode, dialog.Threads, dialog.SelectedOnly ? selected : null);
     }
 
-    private Task ExtractToAsync(string path, string destination, ExtractionMode mode, ArchiveEntry[]? selection) =>
+    private Task ExtractToAsync(string path, string destination, ExtractionMode mode, int threads, ArchiveEntry[]? selection) =>
         RunAsync(async (progress, token) =>
         {
-            var threads = Threads;
-            var (result, password) = await WithPasswordAsync(value => Engine.ExtractAsync(
+            var (result, password) = await ArchiveDialogs.WithPasswordAsync(this, value => Engine.ExtractAsync(
                 path, destination, mode, value, threads, progress, token, selection),
                 path == archive ? archivePassword : null, token);
             if (path == archive)
@@ -195,7 +148,7 @@ public partial class MainWindow : Window
         RunAsync(async (progress, token) =>
         {
             var threads = Threads;
-            var (_, password) = await WithPasswordAsync(async value =>
+            var (_, password) = await ArchiveDialogs.WithPasswordAsync(this, async value =>
             {
                 await Engine.TestAsync(path, value, threads, progress, token);
                 return true;
@@ -231,7 +184,7 @@ public partial class MainWindow : Window
         return RunAsync(async (progress, token) =>
         {
             var threads = Threads;
-            var (_, password) = await WithPasswordAsync(async value =>
+            var (_, password) = await ArchiveDialogs.WithPasswordAsync(this, async value =>
             {
                 await Engine.UpdateAsync(path, sources, selection, value, threads, progress, token);
                 return true;
@@ -239,28 +192,6 @@ public partial class MainWindow : Window
             await LoadAsync(path, password, token);
             return sources is null ? "已从压缩包删除所选项目" : "已更新压缩包";
         });
-    }
-
-    private async Task<(T Result, string? Password)> WithPasswordAsync<T>(
-        Func<string?, Task<T>> action, string? password, CancellationToken token)
-    {
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            var candidate = password;
-            try
-            {
-                return (await Task.Run(() => action(candidate), token), candidate);
-            }
-            catch (ArchivePasswordException)
-            {
-                token.ThrowIfCancellationRequested();
-                var dialog = new PasswordWindow(password is not null) { Owner = this };
-                if (dialog.ShowDialog() != true)
-                    throw new OperationCanceledException();
-                password = dialog.Password;
-            }
-        }
     }
 
     private async Task RunAsync(Func<IProgress<ArchiveProgress>, CancellationToken, Task<string>> action)
@@ -275,11 +206,9 @@ public partial class MainWindow : Window
         {
             if (operation != cancellation || cancellation.IsCancellationRequested)
                 return;
-            StatusText.Text = value.Message;
-            TaskProgress.IsIndeterminate = value.Percent is null;
-            TaskProgress.Value = value.Percent ?? 0;
+            TaskProgress.Report(value);
         });
-        TaskProgress.IsIndeterminate = true;
+        TaskProgress.Begin();
         RefreshActions();
         try
         {
@@ -289,8 +218,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "操作已取消";
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or
-            UnauthorizedAccessException or ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception ex) when (ArchiveDialogs.IsOperationError(ex))
         {
             StatusText.Text = "操作失败";
             MessageBox.Show(this, ex.Message, "Zipvelto", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -298,6 +226,7 @@ public partial class MainWindow : Window
         finally
         {
             operation = null;
+            TaskProgress.Stop();
             RefreshActions();
             if (closeWhenDone)
                 Close();
@@ -322,6 +251,7 @@ public partial class MainWindow : Window
         CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = !(operation?.IsCancellationRequested ?? false);
         TaskProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        StatusText.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
         ShowOutputButton.Visibility = lastOutput is not null && !busy ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -345,7 +275,7 @@ public partial class MainWindow : Window
     {
         operation?.Cancel();
         CancelButton.IsEnabled = false;
-        StatusText.Text = "正在取消";
+        TaskProgress.Report(new ArchiveProgress("正在取消"));
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

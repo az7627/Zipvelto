@@ -163,8 +163,7 @@
             <StackPanel VerticalAlignment="Center">
                 <TextBlock x:Name="StatusText" Text="就绪" Style="{StaticResource SecondaryText}"
                            AutomationProperties.LiveSetting="Polite"/>
-                <ProgressBar x:Name="TaskProgress" Minimum="0" Maximum="100" Height="4"
-                             Margin="0,5,12,0" Visibility="Collapsed"/>
+                <local:OperationProgressView x:Name="TaskProgress" Margin="0,3,8,0" Visibility="Collapsed"/>
             </StackPanel>
             <Button x:Name="ShowOutputButton" Grid.Column="1" Content="打开输出位置" Visibility="Collapsed"
                     Click="OnShowOutput" Margin="8,0,0,0"/>

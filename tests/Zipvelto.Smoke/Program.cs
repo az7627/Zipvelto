@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using Zipvelto.Core;
 
@@ -14,14 +15,20 @@ try
         File.WriteAllText(Path.Combine(input.FullName, name), string.Concat(Enumerable.Repeat(name + "\n", 50_000)));
 
     var zip = Path.Combine(root, "folder.zip");
-    var zipOptions = new CompressionOptions(ArchiveFormat.All[1], Threads: 4);
-    await engine.CreateAsync([input.FullName], zip, zipOptions);
+    var zipOptions = new CompressionOptions(ArchiveFormat.All[1], Threads: 4, Method: CompressionMethod.Deflate);
+    var compressionProgress = new ProgressLog();
+    await engine.CreateAsync([input.FullName], zip, zipOptions, compressionProgress);
+    Require(compressionProgress.Updates.Any(update => update.TotalBytes > 0 && update.TotalFiles == 4),
+        "Compression reports scanned bytes and files");
     await engine.TestAsync(zip, null, 4);
     var entries = await engine.ReadAsync(zip);
     Require(entries.Entries.Count == 6, "ZIP listing count");
     var baseOutput = Path.Combine(root, "extract");
-    var oneRoot = await engine.ExtractAsync(zip, baseOutput, ExtractionMode.Smart, null, 4);
+    var extractionProgress = new ProgressLog();
+    var oneRoot = await engine.ExtractAsync(zip, baseOutput, ExtractionMode.Smart, null, 4, extractionProgress);
     Require(oneRoot == new ExtractionResult(Path.Combine(baseOutput, input.Name), 4), "Single folder and ZIP workers");
+    Require(extractionProgress.Updates.Any(update => update.Percent == 100 && update.ProcessedFiles == 4 &&
+        update.TotalBytes == input.GetFiles().Sum(file => file.Length)), "Parallel extraction combines worker progress");
     VerifyDirectory(input, oneRoot.Destination);
     var collision = await engine.ExtractAsync(zip, baseOutput, ExtractionMode.Smart, null, 1);
     Require(collision.Destination == Path.Combine(baseOutput, input.Name + " (2)"), "Collision naming");
@@ -46,7 +53,7 @@ try
 
     var seven = Path.Combine(root, "independent.7z");
     await engine.CreateAsync([input.FullName], seven,
-        new CompressionOptions(ArchiveFormat.All[0], Threads: 4, Solid: false));
+        new CompressionOptions(ArchiveFormat.All[0], Threads: 4, Solid: false, Method: CompressionMethod.LZMA2, DictionaryMiB: 8));
     var sevenResult = await engine.ExtractAsync(seven, Path.Combine(root, "seven"), ExtractionMode.Smart, null, 4);
     Require(sevenResult.ParallelWorkers == 4, "Independent 7z block workers");
     VerifyDirectory(input, sevenResult.Destination);
@@ -136,4 +143,10 @@ static async Task ExpectAsync<T>(Func<Task> operation) where T : Exception
     try { await operation(); }
     catch (T) { return; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}");
+}
+
+sealed class ProgressLog : IProgress<ArchiveProgress>
+{
+    public ConcurrentQueue<ArchiveProgress> Updates { get; } = new();
+    public void Report(ArchiveProgress value) => Updates.Enqueue(value);
 }

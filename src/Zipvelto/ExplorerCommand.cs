@@ -23,15 +23,22 @@ internal static class ExplorerCommand
     private const string Classes = @"Software\Classes";
     private const string Preferences = @"Software\Zipvelto";
     private const string SelectionValue = "ExplorerCommands";
+    private const string ArchiveGroup = "Zipvelto.Explorer.Archive";
+    private const string FileGroup = "Zipvelto.Explorer.Files";
+    private const string ArchiveProgId = "Zipvelto.Archive";
+    private const string ApplicationKey = @"Applications\Zipvelto.exe";
 
     private static readonly string[] Extensions =
         [".7z", ".zip", ".rar", ".tar", ".gz", ".tgz", ".xz", ".txz", ".bz2", ".tbz", ".tbz2",
          ".zst", ".tzst", ".cab", ".iso", ".wim", ".001", ".arj", ".lzma", ".cpio"];
 
     private static readonly string[] ArchiveRoots = Extensions
-        .Select(extension => $@"SystemFileAssociations\{extension}\shell\Zipvelto.Archive").ToArray();
+        .Select(extension => $@"SystemFileAssociations\{extension}\shell\Zipvelto.Menu").ToArray();
 
-    private static readonly string[] CompressionRoots = [@"*\shell\Zipvelto.Compress", @"Directory\shell\Zipvelto.Compress"];
+    private const string FileRoot = @"*\shell\Zipvelto.Menu";
+    private const string DirectoryRoot = @"Directory\shell\Zipvelto.Menu";
+    private static readonly string ArchiveFilter = string.Join(" OR ",
+        Extensions.Select(extension => $"System.FileExtension:=\"{extension}\""));
 
     public static IReadOnlyList<ExplorerMenuItem> Items { get; } =
     [
@@ -48,6 +55,9 @@ internal static class ExplorerCommand
 
     public static bool IsArchivePath(string path) =>
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    public static ExplorerMenuItem? FindAction(string argument) =>
+        Items.FirstOrDefault(item => item.Argument == argument);
 
     public static int SavedSelection()
     {
@@ -68,67 +78,113 @@ internal static class ExplorerCommand
         if (executable is null || !Path.GetFileName(executable).Equals("Zipvelto.exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("请运行已安装的 Zipvelto.exe 来配置右键菜单。");
 
-        ApplyGroup(mask, ArchiveRoots, "Zipvelto.Explorer.Archive", "Zipvelto", executable, archiveOnly: true);
-        ApplyGroup(mask, CompressionRoots, "Zipvelto.Explorer.Compress", "Zipvelto 压缩", executable, archiveOnly: false);
         RemoveLegacyMenus();
+        var enabled = Items.Where(item => (mask & item.Mask) != 0).ToArray();
+        var compression = enabled.Where(item => !item.ArchiveOnly).ToArray();
+        bool hasArchiveMenu = enabled.Any(item => item.ArchiveOnly);
+        ApplyGroup(ArchiveGroup, hasArchiveMenu ? enabled : [], executable);
+        ApplyGroup(FileGroup, compression, executable);
+        foreach (var root in ArchiveRoots)
+            ApplyRoot(root, hasArchiveMenu ? ArchiveGroup : null, executable);
+        ApplyRoot(FileRoot, compression.Length > 0 ? FileGroup : null, executable,
+            hasArchiveMenu ? $"NOT ({ArchiveFilter})" : null);
+        ApplyRoot(DirectoryRoot, compression.Length > 0 ? FileGroup : null, executable);
+        RegisterOpenWith(executable);
         NotifyShell(0x08000000, 0, 0, 0); // SHCNE_ASSOCCHANGED
     }
 
     public static void Remove()
     {
-        foreach (var root in ArchiveRoots.Concat(CompressionRoots))
+        foreach (var root in ArchiveRoots.Concat([FileRoot, DirectoryRoot]))
             Delete(root);
-        Delete("Zipvelto.Explorer.Archive");
-        Delete("Zipvelto.Explorer.Compress");
+        Delete(ArchiveGroup);
+        Delete(FileGroup);
+        Delete(ApplicationKey);
+        Delete(ArchiveProgId);
+        foreach (var extension in Extensions)
+        {
+            using var choices = Registry.CurrentUser.OpenSubKey($@"{Classes}\{extension}\OpenWithProgids", writable: true);
+            choices?.DeleteValue(ArchiveProgId, throwOnMissingValue: false);
+        }
         RemoveLegacyMenus();
         NotifyShell(0x08000000, 0, 0, 0);
     }
 
-    private static void ApplyGroup(
-        int mask, string[] roots, string commandGroup, string caption, string executable, bool archiveOnly)
+    private static void ApplyGroup(string commandGroup, ExplorerMenuItem[] enabled, string executable)
     {
-        bool hasEntries = false;
-        foreach (var entry in Items.Where(item => item.ArchiveOnly == archiveOnly))
+        if (enabled.Length == 0)
+        {
+            Delete(commandGroup);
+            return;
+        }
+        foreach (var entry in Items)
         {
             var path = $@"{commandGroup}\shell\{entry.Verb}";
-            if ((mask & entry.Mask) == 0)
+            if (!enabled.Contains(entry))
             {
                 Delete(path);
                 continue;
             }
 
-            hasEntries = true;
             using var verb = Registry.CurrentUser.CreateSubKey($@"{Classes}\{path}");
             verb.SetValue("MUIVerb", entry.Label);
             verb.SetValue("MultiSelectModel", "Single");
             using var command = verb.CreateSubKey("command");
             command.SetValue(null, $"\"{executable}\" {entry.Argument} \"%1\"");
         }
+    }
 
-        foreach (var root in roots)
+    private static void ApplyRoot(string root, string? commandGroup, string executable, string? appliesTo = null)
+    {
+        if (commandGroup is null)
         {
-            if (!hasEntries)
-            {
-                Delete(root);
-                continue;
-            }
-
-            using var menu = Registry.CurrentUser.CreateSubKey($@"{Classes}\{root}");
-            menu.SetValue(null, "");
-            menu.SetValue("MUIVerb", caption);
-            menu.SetValue("Icon", $"\"{executable}\",0");
-            menu.SetValue("MultiSelectModel", "Single");
-            menu.SetValue("ExtendedSubCommandsKey", commandGroup);
+            Delete(root);
+            return;
         }
+        using var menu = Registry.CurrentUser.CreateSubKey($@"{Classes}\{root}");
+        menu.SetValue(null, "");
+        menu.SetValue("MUIVerb", "Zipvelto");
+        menu.SetValue("Icon", $"\"{executable}\",0");
+        menu.SetValue("MultiSelectModel", "Single");
+        menu.SetValue("ExtendedSubCommandsKey", commandGroup);
+        if (appliesTo is null)
+            menu.DeleteValue("AppliesTo", throwOnMissingValue: false);
+        else
+            menu.SetValue("AppliesTo", appliesTo);
+    }
 
-        if (!hasEntries)
-            Delete(commandGroup);
+    private static void RegisterOpenWith(string executable)
+    {
+        using var application = Registry.CurrentUser.CreateSubKey($@"{Classes}\{ApplicationKey}");
+        application.SetValue("FriendlyAppName", "Zipvelto");
+        using var supported = application.CreateSubKey("SupportedTypes");
+        using var appCommand = application.CreateSubKey(@"shell\open\command");
+        var command = $"\"{executable}\" --open \"%1\"";
+        appCommand.SetValue(null, command);
+        using var progId = Registry.CurrentUser.CreateSubKey($@"{Classes}\{ArchiveProgId}");
+        progId.SetValue(null, "Zipvelto Archive");
+        using var icon = progId.CreateSubKey("DefaultIcon");
+        icon.SetValue(null, $"\"{executable}\",0");
+        using var open = progId.CreateSubKey(@"shell\open\command");
+        open.SetValue(null, command);
+        foreach (var extension in Extensions)
+        {
+            supported.SetValue(extension, "");
+            using var choices = Registry.CurrentUser.CreateSubKey($@"{Classes}\{extension}\OpenWithProgids");
+            choices.SetValue(ArchiveProgId, "");
+        }
     }
 
     private static void RemoveLegacyMenus()
     {
         foreach (var extension in Extensions)
+        {
             Delete($@"SystemFileAssociations\{extension}\shell\Zipvelto.SmartExtract");
+            Delete($@"SystemFileAssociations\{extension}\shell\Zipvelto.Archive");
+        }
+        Delete(@"*\shell\Zipvelto.Compress");
+        Delete(@"Directory\shell\Zipvelto.Compress");
+        Delete("Zipvelto.Explorer.Compress");
     }
 
     private static void Delete(string path) =>

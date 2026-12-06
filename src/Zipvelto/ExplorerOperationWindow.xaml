@@ -1,0 +1,17 @@
+<Window x:Class="Zipvelto.ExplorerOperationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Zipvelto"
+        Width="575" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize" Loaded="OnLoaded" Closing="OnClosing">
+    <StackPanel Margin="23,16,23,17">
+        <TextBlock x:Name="Heading" Style="{StaticResource DialogTitle}" Margin="0,0,0,7"/>
+        <TextBlock x:Name="Source" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Details" Margin="0,4,0,12" FontSize="12" Style="{StaticResource SecondaryText}"/>
+        <local:OperationProgressView x:Name="ProgressView"/>
+        <TextBlock x:Name="Outcome" Margin="0,10,0,0" Visibility="Collapsed" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"/>
+        <Button x:Name="ActionButton" Content="取消" HorizontalAlignment="Right" MinWidth="87"
+                Margin="0,13,0,0" Click="OnAction"/>
+    </StackPanel>
+</Window>

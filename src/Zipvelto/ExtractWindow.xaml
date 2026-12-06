@@ -16,6 +16,11 @@
                    Text="顶层只有一个文件夹时直接放入目标位置。顶层有文件或多个文件夹时，按压缩包名称新建文件夹。"/>
         <RadioButton x:Name="HereOption" Content="直接解压到目标位置"/>
         <RadioButton Content="始终创建同名文件夹" Margin="0,3,0,0"/>
+        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <TextBlock Text="线程" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <ComboBox x:Name="ThreadsBox" Width="110" DisplayMemberPath="Label" SelectedValuePath="Value"
+                      AutomationProperties.Name="解压线程"/>
+        </StackPanel>
         <CheckBox x:Name="SelectionBox" Margin="0,12,0,0"/>
         <TextBlock x:Name="ErrorText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,0"
                    Foreground="{DynamicResource SystemFillColorCriticalBrush}" AutomationProperties.LiveSetting="Polite"/>

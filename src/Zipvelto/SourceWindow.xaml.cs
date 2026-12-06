@@ -31,15 +31,16 @@ public partial class SourceWindow : Window
         SourceList.ItemsSource = selected;
         FormatBox.ItemsSource = ArchiveFormat.All;
         FormatBox.SelectedIndex = 0;
-        PresetBox.ItemsSource = new UiChoice<CompressionPreset>[]
-        {
-            new("仅存储", CompressionPreset.Store), new("快速", CompressionPreset.Fast),
-            new("平衡", CompressionPreset.Balanced), new("最高", CompressionPreset.Maximum)
-        };
+        PresetBox.ItemsSource = Enum.GetValues<CompressionPreset>()
+            .Select(preset => new UiChoice<CompressionPreset>(UiOptions.PresetLabel(preset), preset)).ToArray();
         PresetBox.SelectedIndex = 2;
         ThreadBox.ItemsSource = UiOptions.Threads;
         ThreadBox.SelectedValue = threads;
+        DictionaryBox.ItemsSource = new[] { 0, 1, 4, 8, 16, 32, 64, 128, 256 }
+            .Select(size => new UiChoice<int>(size == 0 ? "自动" : $"{size} MiB", size)).ToArray();
+        DictionaryBox.SelectedValue = 0;
         ready = true;
+        SetMethods();
         AddPaths(paths);
         RefreshFormat();
     }
@@ -95,6 +96,7 @@ public partial class SourceWindow : Window
     {
         if (!ready || FormatBox.SelectedItem is not ArchiveFormat)
             return;
+        SetMethods();
         RefreshFormat();
         if (!suggestedDestination && !string.IsNullOrWhiteSpace(DestinationBox.Text))
         {
@@ -119,6 +121,19 @@ public partial class SourceWindow : Window
             RefreshFormat();
     }
 
+    private void OnAdvancedChanged(object sender, RoutedEventArgs e)
+    {
+        if (ready)
+            RefreshFormat();
+    }
+
+    private void SetMethods()
+    {
+        MethodBox.ItemsSource = Format.AllowedMethods.Select(method => new UiChoice<CompressionMethod>(
+            method == CompressionMethod.Automatic ? "自动" : method.ToString(), method)).ToArray();
+        MethodBox.SelectedValue = CompressionMethod.Automatic;
+    }
+
     private void RefreshFormat()
     {
         PresetBox.IsEnabled = Format.SupportsLevel;
@@ -126,6 +141,13 @@ public partial class SourceWindow : Window
         EncryptionBox.IsEnabled = Format.SupportsEncryption;
         PasswordLabel.Text = Format.Codec == "zip" ? "密码（可选，仅 ASCII）" : "密码（可选）";
         EncryptNamesBox.IsEnabled = Format.Codec == "7z" && EncryptionBox.Password.Length > 0;
+        bool compressed = PresetBox.SelectedValue is not CompressionPreset.Store;
+        bool tunable = Format.AllowedMethods.Count > 1;
+        AdvancedOptions.Visibility = tunable ? Visibility.Visible : Visibility.Collapsed;
+        MethodBox.IsEnabled = tunable && compressed;
+        DictionaryBox.IsEnabled = compressed && MethodBox.SelectedValue is CompressionMethod method &&
+            Format.SupportsDictionary(method);
+        SolidBlockBox.IsEnabled = compressed && SolidBox.IsEnabled && SolidBox.IsChecked == true;
     }
 
     private void SuggestDestination()
@@ -174,11 +196,19 @@ public partial class SourceWindow : Window
                 ShowError("此格式只支持单个文件，多文件请使用 TAR 的压缩格式。");
                 return;
             }
+            int solidBlock = 256;
+            if (SolidBlockBox.IsEnabled && (!int.TryParse(SolidBlockBox.Text.Trim(), out solidBlock) || solidBlock is < 1 or > 4096))
+            {
+                ShowError("固实块大小请输入 1 到 4096 MiB 之间的整数。");
+                return;
+            }
             Destination = path;
             Options = new CompressionOptions(Format, (CompressionPreset)PresetBox.SelectedValue,
                 (int)ThreadBox.SelectedValue, Format.SupportsEncryption ? EncryptionBox.Password : null,
                 EncryptNamesBox.IsEnabled && EncryptNamesBox.IsChecked == true,
-                SolidBox.IsChecked == true, volumes);
+                SolidBox.IsChecked == true, volumes,
+                MethodBox.IsEnabled && MethodBox.SelectedValue is CompressionMethod method ? method : CompressionMethod.Automatic,
+                DictionaryBox.IsEnabled && DictionaryBox.SelectedValue is int size ? size : 0, solidBlock);
         }
         Sources = selected.ToArray();
         DialogResult = true;

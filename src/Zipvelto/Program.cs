@@ -33,6 +33,27 @@ internal static class Program
     {
         var application = new App();
         application.InitializeComponent();
-        return application.Run(new MainWindow(args));
+        if (args is [var argument, var path] && ExplorerCommand.FindAction(argument) is { } item)
+        {
+            if (item.Action == ExplorerAction.Open)
+                return application.Run(new MainWindow(path));
+
+            // Setting dialogs shown from Explorer are standalone and can close before the progress window exists.
+            application.ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown;
+            application.Startup += (_, _) =>
+            {
+                var window = ExplorerOperationWindow.Prepare(item, path);
+                if (window is null)
+                {
+                    application.Shutdown();
+                    return;
+                }
+                application.MainWindow = window;
+                application.ShutdownMode = System.Windows.ShutdownMode.OnMainWindowClose;
+                window.Show();
+            };
+            return application.Run();
+        }
+        return application.Run(new MainWindow(args.FirstOrDefault()));
     }
 }

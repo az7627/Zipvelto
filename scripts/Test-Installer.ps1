@@ -7,11 +7,13 @@ $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).ProviderPath
 $classes = 'HKCU:\Software\Classes'
 $preferences = 'HKCU:\Software\Zipvelto'
-$archiveRoot = "$classes\SystemFileAssociations\.zip\shell\Zipvelto.Archive"
+$archiveRoot = "$classes\SystemFileAssociations\.zip\shell\Zipvelto.Menu"
 $archiveCommands = "$classes\Zipvelto.Explorer.Archive\shell"
-$compressionCommands = "$classes\Zipvelto.Explorer.Compress\shell"
-$fileRoot = "$classes\*\shell\Zipvelto.Compress"
-$folderRoot = "$classes\Directory\shell\Zipvelto.Compress"
+$compressionCommands = "$classes\Zipvelto.Explorer.Files\shell"
+$fileRoot = "$classes\*\shell\Zipvelto.Menu"
+$folderRoot = "$classes\Directory\shell\Zipvelto.Menu"
+$openWith = "$classes\Applications\Zipvelto.exe"
+$zipChoices = "$classes\.zip\OpenWithProgids"
 $legacyRoot = "$classes\SystemFileAssociations\.zip\shell\Zipvelto.SmartExtract"
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{80E38577-99F0-46A2-91F0-F445BC473BF3}_is1'
 
@@ -98,8 +100,12 @@ try {
     Assert-Test (Test-Path -LiteralPath $fileRoot) 'The file compression menu is missing.'
     Assert-Test (Test-Path -LiteralPath $folderRoot) 'The folder compression menu is missing.'
     Assert-Test ((Get-ItemPropertyValue -LiteralPath $archiveRoot -Name ExtendedSubCommandsKey) -eq 'Zipvelto.Explorer.Archive') 'The archive menu did not register.'
-    Assert-Test (@(Get-ChildItem -LiteralPath $archiveCommands).Count -eq 6) 'Expected six default archive commands.'
+    Assert-Test (@(Get-ChildItem -LiteralPath $archiveCommands).Count -eq 9) 'Expected all nine commands in the archive menu.'
     Assert-Test (@(Get-ChildItem -LiteralPath $compressionCommands).Count -eq 3) 'Expected three default compression commands.'
+    Assert-Test ((Get-ItemPropertyValue -LiteralPath $fileRoot -Name AppliesTo) -like 'NOT (*') 'The generic menu must be hidden on archives.'
+    $openCommand = (Get-Item -LiteralPath "$openWith\shell\open\command").GetValue('')
+    Assert-Test ($openCommand -eq ('"' + $executable + '" --open "%1"')) 'Open with did not register the installed executable.'
+    Assert-Test ((Get-Item -LiteralPath $zipChoices).GetValueNames().Contains('Zipvelto.Archive')) 'The ZIP Open with choice is missing.'
 
     foreach ($mode in @(
         @{ Verb = '01SmartExtract'; Switch = '--smart-extract'; Entry = '项目/文档.txt'; Result = '项目/文档.txt' },
@@ -130,7 +136,8 @@ try {
     Install-Zipvelto 'upgrade'
     $archiveVerbs = @(Get-ChildItem -LiteralPath $archiveCommands)
     $compressionVerbs = @(Get-ChildItem -LiteralPath $compressionCommands)
-    Assert-Test ($archiveVerbs.Count -eq 1 -and $archiveVerbs[0].PSChildName -eq '02ExtractHere') 'Upgrade did not preserve the selected archive command.'
+    Assert-Test ($archiveVerbs.Count -eq 2 -and $archiveVerbs.PSChildName -contains '02ExtractHere' -and
+        $archiveVerbs.PSChildName -contains '07QuickZip') 'Upgrade did not preserve the combined menu selection.'
     Assert-Test ($compressionVerbs.Count -eq 1 -and $compressionVerbs[0].PSChildName -eq '07QuickZip') 'Upgrade did not preserve the selected compression command.'
 
     Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value 0
@@ -138,14 +145,16 @@ try {
     foreach ($key in $archiveRoot, $fileRoot, $folderRoot) {
         Assert-Test (-not (Test-Path -LiteralPath $key)) "An empty group still exists: $key"
     }
+    Assert-Test (Test-Path -LiteralPath $openWith) 'Hiding menu commands removed the separate Open with registration.'
     Set-ItemProperty -LiteralPath $preferences -Name ExplorerCommands -Value 132
     Invoke-TestProcess $executable '--register-explorer' 'Restoring the selected commands'
 
     Uninstall-Zipvelto
     Assert-Test (-not (Test-Path -LiteralPath $executable)) 'The uninstaller left the application executable behind.'
-    foreach ($key in $archiveRoot, $archiveCommands, $compressionCommands, $fileRoot, $folderRoot) {
+    foreach ($key in $archiveRoot, $archiveCommands, $compressionCommands, $fileRoot, $folderRoot, $openWith) {
         Assert-Test (-not (Test-Path -LiteralPath $key)) "The uninstaller left a menu registration: $key"
     }
+    Assert-Test (-not (Get-Item -LiteralPath $zipChoices).GetValueNames().Contains('Zipvelto.Archive')) 'The uninstaller left the ZIP Open with choice.'
     Write-Host 'PASS: installer, default Explorer commands, registered actions, upgrade, empty menu and uninstall.'
 } finally {
     try {

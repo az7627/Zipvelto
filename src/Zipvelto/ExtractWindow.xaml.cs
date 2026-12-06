@@ -10,11 +10,14 @@ public partial class ExtractWindow : Window
     public string Destination { get; private set; } = "";
     public ExtractionMode Mode { get; private set; }
     public bool SelectedOnly { get; private set; }
+    public int Threads { get; private set; }
 
-    public ExtractWindow(string destination, int selectedCount)
+    public ExtractWindow(string destination, int selectedCount, int threads)
     {
         InitializeComponent();
         DestinationBox.Text = destination;
+        ThreadsBox.ItemsSource = UiOptions.Threads;
+        ThreadsBox.SelectedValue = threads;
         SelectionBox.Content = $"只解压所选的 {selectedCount} 项";
         SelectionBox.Visibility = selectedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -39,6 +42,7 @@ public partial class ExtractWindow : Window
         Mode = SmartOption.IsChecked == true ? ExtractionMode.Smart :
             HereOption.IsChecked == true ? ExtractionMode.Here : ExtractionMode.Folder;
         SelectedOnly = SelectionBox.IsChecked == true;
+        Threads = ThreadsBox.SelectedValue is int value ? value : 0;
         DialogResult = true;
     }
 }

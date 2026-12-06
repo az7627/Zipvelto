@@ -33,7 +33,7 @@
                     <StackPanel Grid.Column="1" Margin="0,0,10,0">
                         <TextBlock Text="压缩级别" Style="{StaticResource FieldLabel}"/>
                         <ComboBox x:Name="PresetBox" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                  AutomationProperties.Name="压缩级别"/>
+                                  AutomationProperties.Name="压缩级别" SelectionChanged="OnAdvancedChanged"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2">
                         <TextBlock Text="线程" Style="{StaticResource FieldLabel}"/>
@@ -42,7 +42,31 @@
                     </StackPanel>
                 </Grid>
                 <CheckBox x:Name="SolidBox" Content="固实压缩（7z）" IsChecked="True" Margin="0,11,0,0"
+                          Checked="OnAdvancedChanged" Unchecked="OnAdvancedChanged"
                           ToolTip="将文件放进较大的数据块，可提高压缩率。关闭后独立文件更适合并行解压。"/>
+                <Expander x:Name="AdvancedOptions" Header="高级压缩参数" Margin="0,11,0,0">
+                    <Grid Margin="2,8,2,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,10,0">
+                            <TextBlock Text="算法" Style="{StaticResource FieldLabel}"/>
+                            <ComboBox x:Name="MethodBox" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      AutomationProperties.Name="压缩算法" SelectionChanged="OnAdvancedChanged"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                            <TextBlock Text="字典大小" Style="{StaticResource FieldLabel}"/>
+                            <ComboBox x:Name="DictionaryBox" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      AutomationProperties.Name="字典大小" ToolTip="适用于 7z 的 LZMA2 和 LZMA 算法"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="固实块大小（MiB）" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="SolidBlockBox" Text="256" AutomationProperties.Name="固实块大小（MiB）"/>
+                        </StackPanel>
+                    </Grid>
+                </Expander>
                 <Grid Margin="0,13,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>

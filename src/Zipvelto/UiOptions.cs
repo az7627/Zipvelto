@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows.Data;
+using Zipvelto.Core;
 
 namespace Zipvelto;
 
@@ -12,6 +13,14 @@ public static class UiOptions
         new("自动", 0), new("1", 1), new("2", 2), new("4", 4),
         new("8", 8), new("16", 16), new("32", 32), new("64", 64)
     ];
+
+    public static string PresetLabel(CompressionPreset preset) => preset switch
+    {
+        CompressionPreset.Store => "仅存储",
+        CompressionPreset.Fast => "快速",
+        CompressionPreset.Maximum => "最高",
+        _ => "平衡"
+    };
 
     public static string FileSize(long bytes)
     {

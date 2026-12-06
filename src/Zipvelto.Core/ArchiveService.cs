@@ -29,13 +29,20 @@ public sealed class ArchiveService
         return ParseListing(listing, archive);
     }
 
-    public Task TestAsync(
+    public async Task TestAsync(
         string archive, string? password, int threads,
         IProgress<ArchiveProgress>? progress = null, CancellationToken cancellation = default)
     {
         var args = OperationArguments("t", threads, password);
         args.AddRange(["--", Path.GetFullPath(archive)]);
-        return engine.RunAsync(args, false, "正在校验", progress, cancellation);
+        ArchiveProgress? totals = null;
+        if (progress is not null)
+        {
+            var contents = await ReadAsync(archive, password, cancellation).ConfigureAwait(false);
+            totals = EntryTotals("正在校验", contents.Entries);
+            progress.Report(totals);
+        }
+        await engine.RunAsync(args, false, "正在校验", progress, cancellation, totals).ConfigureAwait(false);
     }
 
     public async Task<ExtractionResult> ExtractAsync(
@@ -220,10 +227,26 @@ public sealed class ArchiveService
         args.AddRange(["-y", "-scsUTF-8", "-spd", $"-t{options.Format.Codec}"]);
         if (options.Format.SupportsLevel)
             args.Add($"-mx={(int)options.Preset}");
+        if (!options.Format.AllowedMethods.Contains(options.Method))
+            throw new ArgumentException("此格式不支持所选压缩算法。");
+        if (options.DictionaryMiB is < 0 or > 256 || options.SolidBlockMiB is < 1 or > 4096)
+            throw new ArgumentOutOfRangeException(nameof(options), "字典或固实块大小超出允许范围。");
+        if (options.Preset != CompressionPreset.Store)
+        {
+            if (options.Format.SupportsDictionary(options.Method) && options.DictionaryMiB > 0)
+            {
+                var method = options.Method == CompressionMethod.Automatic ? CompressionMethod.LZMA2 : options.Method;
+                args.Add($"-m0={method}:d={options.DictionaryMiB}m");
+            }
+            else if (options.Method != CompressionMethod.Automatic)
+            {
+                args.Add(options.Format.Codec == "7z" ? $"-m0={options.Method}" : $"-mm={options.Method}");
+            }
+        }
         if (options.Format.Codec == "7z")
         {
             if (create)
-                args.Add(options.Solid ? "-ms=256m" : "-ms=off");
+                args.Add(options.Solid ? $"-ms={options.SolidBlockMiB}m" : "-ms=off");
             if (options.EncryptNames && !string.IsNullOrEmpty(options.Password))
                 args.Add("-mhe=on");
         }
@@ -246,22 +269,38 @@ public sealed class ArchiveService
         var batches = limit > 1 ? Partition(entries, format, limit) : [];
         if (batches.Length < 2)
         {
+            var summary = EntryTotals("正在解压", entries, unknownSize: entries.Any(entry => entry.Size == 0));
             await RunExtractionAsync(archive, output, password, threads, progress, cancellation,
-                selected ? entries : null, Path.Combine(workspace, "selection.txt")).ConfigureAwait(false);
+                selected ? entries : null, Path.Combine(workspace, "selection.txt"), summary).ConfigureAwait(false);
             return 1;
         }
 
         string label = $"正在解压 · {batches.Length} 路并行";
-        progress?.Report(new ArchiveProgress(label, 0));
-        int completed = 0;
+        var totals = EntryTotals(label, entries);
+        progress?.Report(totals with { Percent = 0, ProcessedFiles = 0 });
+        var weights = batches.Select(batch => batch.Sum(entry => 1.0 + entry.Size)).ToArray();
+        var totalWeight = weights.Sum();
+        var percentages = new int[batches.Length];
+        var counts = new int[batches.Length];
+        var gate = new object();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         await Task.WhenAll(batches.Select(async (batch, index) =>
         {
             try
             {
-                await RunExtractionAsync(archive, output, password, 1, null, stop.Token,
-                    batch, Path.Combine(workspace, $"batch-{index}.txt")).ConfigureAwait(false);
-                progress?.Report(new ArchiveProgress(label, Interlocked.Increment(ref completed) * 100 / batches.Length));
+                var workerProgress = progress is null ? null : new CallbackProgress(update =>
+                {
+                    lock (gate)
+                    {
+                        percentages[index] = Math.Max(percentages[index], update.Percent ?? 0);
+                        counts[index] = Math.Max(counts[index], Math.Min(batch.Count, update.ProcessedFiles ?? 0));
+                        var weighted = percentages.Select((value, worker) => value * weights[worker]).Sum();
+                        progress.Report(totals with { Percent = (int)(weighted / totalWeight),
+                            ProcessedFiles = counts.Sum(), CurrentItem = update.CurrentItem });
+                    }
+                });
+                await RunExtractionAsync(archive, output, password, 1, workerProgress, stop.Token,
+                    batch, Path.Combine(workspace, $"batch-{index}.txt"), EntryTotals(label, batch)).ConfigureAwait(false);
             }
             catch
             {
@@ -292,7 +331,7 @@ public sealed class ArchiveService
     private async Task RunExtractionAsync(
         string archive, string output, string? password, int threads,
         IProgress<ArchiveProgress>? progress, CancellationToken cancellation,
-        IReadOnlyList<ArchiveEntry>? entries, string list)
+        IReadOnlyList<ArchiveEntry>? entries, string list, ArchiveProgress totals)
     {
         var args = OperationArguments("x", threads, password);
         args.AddRange(ExtractionSwitches);
@@ -303,8 +342,17 @@ public sealed class ArchiveService
             args.AddRange(["-scsUTF-8", "-spd", "-ssc", $"-i@{list}"]);
         }
         args.AddRange(["--", archive]);
-        progress?.Report(new ArchiveProgress("正在解压"));
-        await engine.RunAsync(args, false, "正在解压", progress, cancellation).ConfigureAwait(false);
+        progress?.Report(totals);
+        await engine.RunAsync(args, false, totals.Message, progress, cancellation, totals).ConfigureAwait(false);
+    }
+
+    private static ArchiveProgress EntryTotals(string label, IReadOnlyList<ArchiveEntry> entries, bool unknownSize = false) =>
+        new(label, TotalBytes: unknownSize && entries.All(entry => entry.IsDirectory || entry.Size == 0)
+            ? null : entries.Sum(entry => entry.Size), TotalFiles: entries.Count(entry => !entry.IsDirectory));
+
+    private sealed class CallbackProgress(Action<ArchiveProgress> callback) : IProgress<ArchiveProgress>
+    {
+        public void Report(ArchiveProgress value) => callback(value);
     }
 
     private static List<ArchiveEntry>[] Partition(IReadOnlyList<ArchiveEntry> entries, string format, int limit)
@@ -372,7 +420,7 @@ public sealed class ArchiveService
 
     private static List<string> OperationArguments(string command, int threads, string? password, bool threading = true)
     {
-        var args = new List<string> { command, "-bso0", "-bse2", "-bsp1", "-sccUTF-8" };
+        var args = new List<string> { command, command == "a" ? "-bso1" : "-bso0", "-bse2", "-bsp1", "-sccUTF-8" };
         if (threading)
             args.Add(threads <= 0 ? "-mmt=on" : $"-mmt={Math.Clamp(threads, 1, 64)}");
         AddPassword(args, password);

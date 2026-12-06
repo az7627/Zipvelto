@@ -11,7 +11,7 @@
     </Window.Resources>
     <StackPanel Margin="24,18,24,20">
         <TextBlock Text="右键菜单设置" Style="{StaticResource DialogTitle}" Margin="0,0,0,8"/>
-        <TextBlock Text="勾选资源管理器右键菜单中要显示的命令。Windows 11 在“显示更多选项”中显示这些命令。"
+        <TextBlock Text="勾选要显示的命令。它们都在“显示更多选项”里的 Zipvelto 子菜单中。"
                    Style="{StaticResource SecondaryText}" Margin="0,0,0,16"/>
         <Grid>
             <Grid.ColumnDefinitions>
