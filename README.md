@@ -42,7 +42,7 @@ Zipvelto 是一款面向 Windows 11 的桌面压缩包管理器。界面采用 F
 
 打包脚本会下载固定版本的 7-Zip 和 Inno Setup 编译器，并校验 SHA-256。安装程序与对应的校验文件位于 `artifacts/`。第三方许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-向 GitHub 推送标签后，Actions 会分别在 x64 和 ARM64 的 Windows 运行器上构建并测试安装程序，通过归档、安装、菜单命令、升级和卸载测试后发布。以 `-alpha.<数字>` 或 `-beta.<数字>` 结尾的标签会标记为预发布，其他标签发布为正式版。
+向 GitHub 推送标签后，Actions 会分别在 x64 和 ARM64 的 Windows 运行器上构建安装程序，通过归档测试后发布。手动运行分支上的工作流可执行安装、菜单命令、升级和卸载测试。也可在用于测试的 Windows 用户环境里运行 `scripts/Test-Installer.ps1`。以 `-alpha.<数字>` 或 `-beta.<数字>` 结尾的标签会标记为预发布，其他标签发布为正式版。
 
 ```powershell
 git tag -a v0.2.0-beta.1 -m "Zipvelto v0.2.0-beta.1"

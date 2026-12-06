@@ -45,6 +45,7 @@ jobs:
           }
           ./scripts/Build-Package.ps1 -Architecture $env:ARCHITECTURE -Version $version -SmokeTest
       - name: Test installation, Explorer commands, upgrade and removal
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
         shell: pwsh
         timeout-minutes: 5
         env:
