@@ -81,11 +81,12 @@ try
     foreach (var format in ArchiveFormat.All.Where(format => format.SingleFile))
     {
         var source = Path.Combine(input.FullName, data[0]);
-        var compressed = Path.Combine(root, data[0] + format.Extension);
+        string storedName = format.Codec == "gzip" ? "重命名 文件.txt" : data[0];
+        var compressed = Path.Combine(root, storedName + format.Extension);
         await engine.CreateAsync([source], compressed, new CompressionOptions(format));
         var unpacked = await engine.ExtractAsync(compressed, Path.Combine(root, "stream" + format.Extension),
             ExtractionMode.Here, null, 4);
-        Require(File.ReadAllBytes(Path.Combine(unpacked.Destination, data[0])).SequenceEqual(File.ReadAllBytes(source)),
+        Require(File.ReadAllBytes(Path.Combine(unpacked.Destination, storedName)).SequenceEqual(File.ReadAllBytes(source)),
             $"Single-file {format.Name} round trip");
     }
 

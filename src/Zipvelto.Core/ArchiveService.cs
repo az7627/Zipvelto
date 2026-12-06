@@ -64,7 +64,8 @@ public sealed class ArchiveService
             entries.Count != contents.Entries.Count, password, threads, progress, cancellation).ConfigureAwait(false);
 
         var children = new DirectoryInfo(output).GetFileSystemInfos();
-        if (selection is null && IsTarStream(archive, contents.Format, children))
+        bool unwrappedTar = selection is null && IsTarStream(archive, contents.Format, children);
+        if (unwrappedTar)
         {
             var innerPath = children[0].FullName;
             progress?.Report(new ArchiveProgress("正在读取内层 TAR"));
@@ -84,6 +85,18 @@ public sealed class ArchiveService
         cancellation.ThrowIfCancellationRequested();
         if (children.Length == 0)
             throw new InvalidDataException("压缩包中没有可解压的项目。");
+        if (!unwrappedTar && contents.Format == "gzip" && children is [FileInfo stream])
+        {
+            // GZIP's optional original filename uses a legacy encoding. Use the archive name
+            // for the extracted stream so the result is independent of the Windows code page.
+            var filename = ArchivePaths.Key(StreamName(archive));
+            if (!filename.Equals(stream.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                var renamed = Path.Combine(output, filename);
+                File.Move(stream.FullName, renamed);
+                children = [new FileInfo(renamed)];
+            }
+        }
         var published = PublishExtraction(archive, destination, mode, output, children);
         return new ExtractionResult(published, workers);
     }
@@ -488,7 +501,7 @@ public sealed class ArchiveService
     private static string StreamName(string archive)
     {
         var path = ArchivePaths.WithoutFirstVolumeSuffix(Path.GetFileName(archive));
-        var name = Path.GetFileNameWithoutExtension(path);
+        var name = ArchivePaths.Stem(path);
         return Path.GetExtension(path).ToLowerInvariant() is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst"
             ? name + ".tar" : name;
     }
